@@ -1,145 +1,131 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from "react";
+import { APPROVER_USER, verifyCredentials } from "./authConfig";
 import {
-  APPROVER_USER,
-  verifyCredentials,
-  getAllRequests,
-  saveAllRequests,
-} from './authConfig';
+  fetchFinanceRequests,
+  approveFinanceRequest,
+  deleteFinanceRequest,
+  getApprovedCsvDownloadUrl,
+  resolveFileUrl,
+} from "./financeApi";
 
-const LOGO_URL = 'https://www.nettzero.world/assets/nettzero-logo-BKGpa6vk.webp';
+const LOGO_URL = "https://www.nettzero.world/assets/nettzero-logo-BKGpa6vk.webp";
+const APPROVER_AUTH_KEY = "nz_approver_auth";
 
 export default function ApprovalPage() {
   const [isAuthenticated, setIsAuthenticated] = useState(
-    () => sessionStorage.getItem('nz_approver_auth') === 'true'
+    () => localStorage.getItem(APPROVER_AUTH_KEY) === "true"
   );
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [authError, setAuthError] = useState('');
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
   const [verifiedRequests, setVerifiedRequests] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState(null);
 
-  // Date range filter states for download/view
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+
+  const loadVerifiedRequests = useCallback(async ({ silent = false } = {}) => {
+    try {
+      if (!silent) setLoading(true);
+      const data = await fetchFinanceRequests({ status: "Verified,Approved" });
+      setVerifiedRequests(data);
+      return data;
+    } catch (err) {
+      console.error(err);
+      return [];
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (isAuthenticated) {
       loadVerifiedRequests();
     }
-  }, [isAuthenticated]);
-
-  const loadVerifiedRequests = () => {
-    const all = getAllRequests();
-    const filtered = all.filter(
-      (req) => req.status === 'Verified' || req.status === 'Approved'
-    );
-    setVerifiedRequests(filtered);
-  };
+  }, [isAuthenticated, loadVerifiedRequests]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
-    setAuthError('');
-    const valid = await verifyCredentials(username.trim(), password, 'APPROVER');
+    setAuthError("");
+    const valid = await verifyCredentials(username.trim(), password, "APPROVER");
     if (valid) {
       setIsAuthenticated(true);
-      sessionStorage.setItem('nz_approver_auth', 'true');
-      setPassword('');
+      localStorage.setItem(APPROVER_AUTH_KEY, "true");
+      setPassword("");
     } else {
-      setAuthError('Unauthorized credentials for Final Approval Portal.');
+      setAuthError("Unauthorized credentials for Final Approval Portal.");
     }
   };
 
   const handleLogout = () => {
     setIsAuthenticated(false);
-    sessionStorage.removeItem('nz_approver_auth');
+    localStorage.removeItem(APPROVER_AUTH_KEY);
+    setVerifiedRequests([]);
   };
 
-  const handleApprovalAction = (id, action) => {
-    const all = getAllRequests();
-    const updated = all.map((req) => {
-      if (req.id === id) {
-        return {
-          ...req,
-          status: action === 'APPROVE' ? 'Approved' : 'Rejected',
-          approvedBy:
-            action === 'APPROVE'
-              ? `Approved by ${APPROVER_USER.name}`
-              : `Rejected by ${APPROVER_USER.name}`,
-        };
+  const handleApprovalAction = async (item, action) => {
+    if (busyId) return;
+    setBusyId(item._id);
+    try {
+      await approveFinanceRequest(item._id, action, APPROVER_USER.name);
+
+      if (action === "APPROVE") {
+        setVerifiedRequests((prev) =>
+          prev.map((entry) =>
+            entry._id === item._id
+              ? {
+                  ...entry,
+                  status: "Approved",
+                  approvedBy: APPROVER_USER.name,
+                }
+              : entry
+          )
+        );
       }
-      return req;
-    });
-    saveAllRequests(updated);
-    loadVerifiedRequests();
+
+      await loadVerifiedRequests({ silent: true });
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  // Helper to filter entries by selected date range
+  const handleDelete = async (id) => {
+    if (busyId) return;
+    setBusyId(id);
+    try {
+      await deleteFinanceRequest(id);
+      await loadVerifiedRequests({ silent: true });
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const getFilteredApprovedEntries = () => {
-    const approvedOnly = verifiedRequests.filter((item) => item.status === 'Approved');
+    const approvedOnly = verifiedRequests.filter(
+      (item) => item.status === "Approved"
+    );
     if (!fromDate && !toDate) return approvedOnly;
 
     return approvedOnly.filter((item) => {
-      const itemDate = item.date; // format "YYYY-MM-DD"
-      if (fromDate && itemDate < fromDate) return false;
-      if (toDate && itemDate > toDate) return false;
+      if (fromDate && item.date < fromDate) return false;
+      if (toDate && item.date > toDate) return false;
       return true;
     });
   };
 
-  // CSV / Excel Export Handler
   const handleDownloadCSV = () => {
-    const dataToExport = getFilteredApprovedEntries();
-
-    if (dataToExport.length === 0) {
-      alert('No approved entries found within the selected date range to export.');
+    const matching = getFilteredApprovedEntries();
+    if (matching.length === 0) {
+      alert("No approved entries found within the selected date range to export.");
       return;
     }
-
-    // CSV Headers
-    const headers = [
-      'Req ID',
-      'Requested By',
-      'Date',
-      'Party Name',
-      'Nature of Payment',
-      'Amount (INR)',
-      'Account Holder Name',
-      'Account Number',
-      'IFSC Code',
-      'Verification Info',
-      'Approval Status',
-      'Approved By',
-    ];
-
-    // Map rows
-    const rows = dataToExport.map((item) => [
-      item.id,
-      `"${item.requestedBy}"`,
-      item.date,
-      `"${item.partyName}"`,
-      `"${item.natureOfPayment}"`,
-      item.amount,
-      `"${item.bankDetails.accountHolderName}"`,
-      `"${item.bankDetails.accountNumber}"`,
-      `"${item.bankDetails.ifscCode}"`,
-      `"${item.supportingVerifiedBy}"`,
-      item.status,
-      `"${item.approvedBy}"`,
-    ]);
-
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute(
-      'download',
-      `NettZero_Approved_Payments_${fromDate || 'All'}_to_${toDate || 'All'}.csv`
-    );
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const downloadUrl = getApprovedCsvDownloadUrl(fromDate, toDate);
+    window.open(downloadUrl, "_blank", "noopener,noreferrer");
   };
 
   if (!isAuthenticated) {
@@ -173,7 +159,11 @@ export default function ApprovalPage() {
               />
             </div>
             {authError && <div className="nz-error">{authError}</div>}
-            <button type="submit" className="nz-btn-primary" style={{ marginTop: '1rem' }}>
+            <button
+              type="submit"
+              className="nz-btn-primary"
+              style={{ marginTop: "1rem" }}
+            >
               Login to Approval Portal
             </button>
           </form>
@@ -189,25 +179,29 @@ export default function ApprovalPage() {
       <div className="nz-page-header">
         <div className="nz-user-badge">
           <span>Final Approval Dashboard — Logged in as:</span>
-          <span style={{ color: '#0f766e', fontSize: '1.05rem' }}>{APPROVER_USER.name}</span>
+          <span style={{ color: "#0f766e", fontSize: "1.05rem" }}>
+            {APPROVER_USER.name}
+          </span>
         </div>
         <button className="nz-logout-btn" onClick={handleLogout}>
           Logout
         </button>
       </div>
 
-      {/* Date Range Export Section */}
-      <div className="nz-card" style={{ marginBottom: '1.5rem' }}>
+      <div className="nz-card" style={{ marginBottom: "1.5rem" }}>
         <h3 className="nz-card-title">Download Approved Entries (Excel / CSV)</h3>
         <div
           style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: '1rem',
-            alignItem: 'flex-end',
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "1rem",
+            alignItems: "flex-end",
           }}
         >
-          <div className="nz-form-group" style={{ flex: 1, minWidth: '180px', marginBottom: 0 }}>
+          <div
+            className="nz-form-group"
+            style={{ flex: 1, minWidth: "180px", marginBottom: 0 }}
+          >
             <label>From Date</label>
             <input
               type="date"
@@ -216,7 +210,10 @@ export default function ApprovalPage() {
               onChange={(e) => setFromDate(e.target.value)}
             />
           </div>
-          <div className="nz-form-group" style={{ flex: 1, minWidth: '180px', marginBottom: 0 }}>
+          <div
+            className="nz-form-group"
+            style={{ flex: 1, minWidth: "180px", marginBottom: 0 }}
+          >
             <label>To Date</label>
             <input
               type="date"
@@ -225,26 +222,27 @@ export default function ApprovalPage() {
               onChange={(e) => setToDate(e.target.value)}
             />
           </div>
-          <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+          <div style={{ display: "flex", alignItems: "flex-end" }}>
             <button
               type="button"
               className="nz-btn-primary"
               style={{
-                backgroundColor: exportableCount > 0 ? '#059669' : '#94a3b8',
-                cursor: exportableCount > 0 ? 'pointer' : 'not-allowed',
-                whiteSpace: 'nowrap',
+                backgroundColor: exportableCount > 0 ? "#059669" : "#94a3b8",
+                cursor: exportableCount > 0 ? "pointer" : "not-allowed",
+                whiteSpace: "nowrap",
               }}
               onClick={handleDownloadCSV}
             >
-              📥 Download Excel/CSV ({exportableCount})
+              Download Excel/CSV ({exportableCount})
             </button>
           </div>
         </div>
       </div>
 
-      {/* Verification & Approval Table */}
       <div className="nz-card">
-        <h3 className="nz-card-title">Verified Entries Ready for Payment Approval</h3>
+        <h3 className="nz-card-title">
+          Verified Entries Ready for Payment Approval
+        </h3>
         <div className="nz-table-responsive">
           <table className="nz-table">
             <thead>
@@ -258,75 +256,152 @@ export default function ApprovalPage() {
                 <th>Bank Details</th>
                 <th>Verification Info</th>
                 <th>Image</th>
+                <th>Bank Proof</th>
                 <th>Status</th>
                 <th>Approval Action</th>
               </tr>
             </thead>
             <tbody>
-              {verifiedRequests.length === 0 ? (
+              {loading ? (
                 <tr>
-                  <td colSpan="11" style={{ textAlign: 'center', color: '#64748b' }}>
+                  <td colSpan="12" style={{ textAlign: "center" }}>
+                    Loading...
+                  </td>
+                </tr>
+              ) : verifiedRequests.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan="12"
+                    style={{ textAlign: "center", color: "#64748b" }}
+                  >
                     No verified requests pending final approval.
                   </td>
                 </tr>
               ) : (
-                verifiedRequests.map((item) => (
-                  <tr key={item.id}>
-                    <td><strong>{item.id}</strong></td>
-                    <td>{item.requestedBy}</td>
-                    <td>{item.date}</td>
-                    <td>{item.partyName}</td>
-                    <td>{item.natureOfPayment}</td>
-                    <td><strong>₹{item.amount}</strong></td>
-                    <td>
-                      <div>{item.bankDetails.accountHolderName}</div>
-                      <small style={{ color: '#64748b' }}>
-                        A/C: {item.bankDetails.accountNumber} | IFSC: {item.bankDetails.ifscCode}
-                      </small>
-                    </td>
-                    <td>{item.supportingVerifiedBy}</td>
-                    <td>
-                      {item.productImage ? (
-                        <a href={item.productImage} target="_blank" rel="noreferrer">
-                          <img src={item.productImage} alt="Proof" className="nz-thumb" />
-                        </a>
-                      ) : (
-                        <span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>None</span>
-                      )}
-                    </td>
-                    <td>
-                      <span
-                        className={`nz-badge ${
-                          item.status === 'Approved' ? 'badge-approved' : 'badge-verified'
-                        }`}
-                      >
-                        {item.status}
-                      </span>
-                    </td>
-                    <td>
-                      {item.status === 'Verified' ? (
-                        <div style={{ display: 'flex' }}>
-                          <button
-                            className="nz-action-btn btn-approve"
-                            onClick={() => handleApprovalAction(item.id, 'APPROVE')}
+                verifiedRequests.map((item) => {
+                  const imgUrl = resolveFileUrl(item.productImage);
+                  const bankImgUrl = resolveFileUrl(item.bankProofImage);
+                  const isRowBusy = busyId === item._id;
+                  return (
+                    <tr key={item._id}>
+                      <td>
+                        <strong>{item.reqId}</strong>
+                      </td>
+                      <td>{item.requestedBy}</td>
+                      <td>{item.date}</td>
+                      <td>{item.partyName}</td>
+                      <td>{item.natureOfPayment}</td>
+                      <td>
+                        <strong>₹{Number(item.amount).toFixed(2)}</strong>
+                      </td>
+                      <td>
+                        <div>{item.bankDetails?.accountHolderName}</div>
+                        <small style={{ color: "#64748b" }}>
+                          A/C: {item.bankDetails?.accountNumber} | IFSC:{" "}
+                          {item.bankDetails?.ifscCode}
+                        </small>
+                      </td>
+                      <td>{item.supportingVerifiedBy}</td>
+                      <td>
+                        {imgUrl ? (
+                          <a href={imgUrl} target="_blank" rel="noreferrer">
+                            <img
+                              src={imgUrl}
+                              alt="Proof"
+                              className="nz-thumb"
+                            />
+                          </a>
+                        ) : (
+                          <span
+                            style={{ color: "#94a3b8", fontSize: "0.8rem" }}
                           >
-                            Approve Payment
-                          </button>
-                          <button
-                            className="nz-action-btn btn-reject"
-                            onClick={() => handleApprovalAction(item.id, 'REJECT')}
+                            None
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        {bankImgUrl ? (
+                          <a href={bankImgUrl} target="_blank" rel="noreferrer">
+                            <img
+                              src={bankImgUrl}
+                              alt="Cancelled Cheque / Passbook"
+                              className="nz-thumb"
+                            />
+                          </a>
+                        ) : (
+                          <span
+                            style={{ color: "#94a3b8", fontSize: "0.8rem" }}
                           >
-                            Reject
-                          </button>
-                        </div>
-                      ) : (
-                        <span style={{ fontSize: '0.82rem', color: '#047857', fontWeight: 600 }}>
-                          {item.approvedBy}
+                            No Proof
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          className={`nz-badge ${
+                            item.status === "Approved"
+                              ? "badge-approved"
+                              : "badge-verified"
+                          }`}
+                        >
+                          {item.status}
                         </span>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                      <td>
+                        {item.status === "Verified" ? (
+                          <div style={{ display: "flex" }}>
+                            <button
+                              type="button"
+                              className="nz-action-btn btn-approve"
+                              disabled={isRowBusy}
+                              onClick={() =>
+                                handleApprovalAction(item, "APPROVE")
+                              }
+                            >
+                              {isRowBusy ? "Approving..." : "Approve Payment"}
+                            </button>
+                            <button
+                              type="button"
+                              className="nz-action-btn btn-reject"
+                              disabled={isRowBusy}
+                              onClick={() =>
+                                handleApprovalAction(item, "REJECT")
+                              }
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "8px",
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontSize: "0.82rem",
+                                color: "#047857",
+                                fontWeight: 600,
+                              }}
+                            >
+                              {item.approvedBy}
+                            </span>
+                            <button
+                              type="button"
+                              className="nz-action-btn btn-reject"
+                              disabled={isRowBusy}
+                              onClick={() => handleDelete(item._id)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

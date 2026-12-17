@@ -1,83 +1,170 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from "react";
 import {
-  VERIFIER_USER,
+  VERIFIER_USERS,
   verifyCredentials,
-  getAllRequests,
-  saveAllRequests,
-} from './authConfig';
+  getAssignedVerifier,
+} from "./authConfig";
+import {
+  fetchFinanceRequests,
+  verifyFinanceRequest,
+  deleteFinanceRequest,
+  resolveFileUrl,
+} from "./financeApi";
+import { sendVerifiedEmailToApprover } from "./emailNotifier";
 
-const LOGO_URL = 'https://www.nettzero.world/assets/nettzero-logo-BKGpa6vk.webp';
+const LOGO_URL = "https://www.nettzero.world/assets/nettzero-logo-BKGpa6vk.webp";
+const VERIFIER_USER_KEY = "nz_verifier_user";
+const UPLOADS_BASE_URL = "https://microoffsets.nettzero.world";
+
+function buildPublicUploadUrl(rawValue) {
+  if (!rawValue) return "";
+  const resolved = resolveFileUrl(rawValue) || String(rawValue).trim();
+  if (!resolved) return "";
+  if (/^https?:\/\//i.test(resolved)) return resolved;
+  if (resolved.startsWith("/")) return `${UPLOADS_BASE_URL}${resolved}`;
+  return `${UPLOADS_BASE_URL}/api/uploads/${resolved}`;
+}
 
 export default function VerifierPage() {
-  const [isAuthenticated, setIsAuthenticated] = useState(
-    () => sessionStorage.getItem('nz_verifier_auth') === 'true'
+  const [currentVerifier, setCurrentVerifier] = useState(
+    () => localStorage.getItem(VERIFIER_USER_KEY) || ""
   );
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [authError, setAuthError] = useState('');
+  const [loginName, setLoginName] = useState(VERIFIER_USERS[0].name);
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
   const [requests, setRequests] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+
+  const loadRequests = useCallback(async (verifierName, { silent = false } = {}) => {
+    try {
+      if (!silent) setLoading(true);
+      const data = await fetchFinanceRequests();
+      const assigned = data.filter((item) => {
+        const targetVerifier =
+          item.assignedVerifier || getAssignedVerifier(item.requestedBy);
+        return targetVerifier === verifierName;
+      });
+      setRequests(assigned);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (isAuthenticated) {
-      setRequests(getAllRequests());
+    if (currentVerifier) {
+      loadRequests(currentVerifier);
     }
-  }, [isAuthenticated]);
+  }, [currentVerifier, loadRequests]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
-    setAuthError('');
-    const valid = await verifyCredentials(username.trim(), password, 'VERIFIER');
+    setAuthError("");
+    const valid = await verifyCredentials(loginName, password, "VERIFIER");
     if (valid) {
-      setIsAuthenticated(true);
-      sessionStorage.setItem('nz_verifier_auth', 'true');
-      setPassword('');
+      setCurrentVerifier(loginName);
+      localStorage.setItem(VERIFIER_USER_KEY, loginName);
+      setPassword("");
     } else {
-      setAuthError('Unauthorized credentials for Verifier Portal.');
+      setAuthError("Unauthorized credentials for Verifier Portal.");
     }
   };
 
   const handleLogout = () => {
-    setIsAuthenticated(false);
-    sessionStorage.removeItem('nz_verifier_auth');
+    setCurrentVerifier("");
+    localStorage.removeItem(VERIFIER_USER_KEY);
+    setRequests([]);
   };
 
-  const handleVerificationAction = (id, action) => {
-    const all = getAllRequests();
-    const updated = all.map((req) => {
-      if (req.id === id) {
-        return {
-          ...req,
-          status: action === 'VERIFY' ? 'Verified' : 'Rejected',
-          supportingVerifiedBy:
-            action === 'VERIFY'
-              ? `Verified by ${VERIFIER_USER.name}`
-              : `Rejected by ${VERIFIER_USER.name}`,
-        };
+  const handleVerificationAction = async (item, action) => {
+    if (busyId) return;
+    setBusyId(item._id);
+    try {
+      await verifyFinanceRequest(item._id, action, currentVerifier);
+
+      const nextStatus = action === "VERIFY" ? "Verified" : "Rejected";
+      setRequests((prev) =>
+        prev.map((row) =>
+          row._id === item._id
+            ? {
+                ...row,
+                status: nextStatus,
+                supportingVerifiedBy: currentVerifier,
+              }
+            : row
+        )
+      );
+
+      if (action === "VERIFY") {
+        sendVerifiedEmailToApprover({
+          reqId: item.reqId,
+          recordId: item._id,
+          verifiedBy: currentVerifier,
+          requestedBy: item.requestedBy,
+          date: item.date,
+          partyName: item.partyName,
+          natureOfPayment: item.natureOfPayment,
+          amount: item.amount,
+          accountHolderName: item.bankDetails?.accountHolderName || "",
+          accountNumber: item.bankDetails?.accountNumber || "",
+          ifscCode: item.bankDetails?.ifscCode || "",
+          productImageUrl: buildPublicUploadUrl(item.productImage),
+          bankProofUrl: buildPublicUploadUrl(item.bankProofImage),
+        }).catch((mailErr) => {
+          const detailedError =
+            mailErr?.text || mailErr?.message || JSON.stringify(mailErr);
+          console.error("Approver email error details:", mailErr);
+          alert(
+            `Request verified, but email to Gautam sir failed: ${detailedError}`
+          );
+        });
       }
-      return req;
-    });
-    saveAllRequests(updated);
-    setRequests(updated);
+
+      loadRequests(currentVerifier, { silent: true });
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  if (!isAuthenticated) {
+  const handleDelete = async (id) => {
+    if (busyId) return;
+    setBusyId(id);
+    try {
+      await deleteFinanceRequest(id);
+      setRequests((prev) => prev.filter((row) => row._id !== id));
+      loadRequests(currentVerifier, { silent: true });
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (!currentVerifier) {
     return (
       <div className="nz-auth-wrapper">
         <div className="nz-auth-card">
           <img src={LOGO_URL} alt="NettZero Logo" />
           <h2>Verifier Portal</h2>
-          <p>Restricted access for Finance Verification Officer</p>
+          <p>Select Verifier Officer and enter password</p>
           <form onSubmit={handleLogin} autoComplete="off">
             <div className="nz-form-group">
-              <label>Verifier Name</label>
-              <input
-                type="text"
-                className="nz-input"
-                placeholder="Enter Verifier Name"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-              />
+              <label>Select Verifier</label>
+              <select
+                className="nz-select"
+                value={loginName}
+                onChange={(e) => setLoginName(e.target.value)}
+              >
+                {VERIFIER_USERS.map((v) => (
+                  <option key={v.name} value={v.name}>
+                    {v.name}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="nz-form-group">
               <label>Password</label>
@@ -91,7 +178,7 @@ export default function VerifierPage() {
               />
             </div>
             {authError && <div className="nz-error">{authError}</div>}
-            <button type="submit" className="nz-btn-primary" style={{ marginTop: '1rem' }}>
+            <button type="submit" className="nz-btn-primary" style={{ marginTop: "1rem" }}>
               Login to Verify Entries
             </button>
           </form>
@@ -105,7 +192,7 @@ export default function VerifierPage() {
       <div className="nz-page-header">
         <div className="nz-user-badge">
           <span>Verifier Dashboard — Logged in as:</span>
-          <span style={{ color: '#0f766e', fontSize: '1.05rem' }}>{VERIFIER_USER.name}</span>
+          <span style={{ color: "#0f766e", fontSize: "1.05rem" }}>{currentVerifier}</span>
         </div>
         <button className="nz-logout-btn" onClick={handleLogout}>
           Logout
@@ -113,7 +200,9 @@ export default function VerifierPage() {
       </div>
 
       <div className="nz-card">
-        <h3 className="nz-card-title">All Payment Entries for Verification</h3>
+        <h3 className="nz-card-title">
+          Payment Entries Assigned to {currentVerifier} ({requests.length})
+        </h3>
         <div className="nz-table-responsive">
           <table className="nz-table">
             <thead>
@@ -126,80 +215,119 @@ export default function VerifierPage() {
                 <th>Amount (₹)</th>
                 <th>Bank Details</th>
                 <th>Image</th>
+                <th>Bank Proof</th>
                 <th>Status</th>
                 <th>Verification Action</th>
               </tr>
             </thead>
             <tbody>
-              {requests.length === 0 ? (
+              {loading ? (
                 <tr>
-                  <td colSpan="10" style={{ textAlign: 'center', color: '#64748b' }}>
-                    No payment requests available to verify.
+                  <td colSpan="11" style={{ textAlign: "center" }}>
+                    Loading...
+                  </td>
+                </tr>
+              ) : requests.length === 0 ? (
+                <tr>
+                  <td colSpan="11" style={{ textAlign: "center", color: "#64748b" }}>
+                    No payment requests assigned to {currentVerifier} yet.
                   </td>
                 </tr>
               ) : (
-                requests.map((item) => (
-                  <tr key={item.id}>
-                    <td><strong>{item.id}</strong></td>
-                    <td>{item.requestedBy}</td>
-                    <td>{item.date}</td>
-                    <td>{item.partyName}</td>
-                    <td>{item.natureOfPayment}</td>
-                    <td><strong>₹{item.amount}</strong></td>
-                    <td>
-                      <div>{item.bankDetails.accountHolderName}</div>
-                      <small style={{ color: '#64748b' }}>
-                        A/C: {item.bankDetails.accountNumber} | IFSC: {item.bankDetails.ifscCode}
-                      </small>
-                    </td>
-                    <td>
-                      {item.productImage ? (
-                        <a href={item.productImage} target="_blank" rel="noreferrer">
-                          <img src={item.productImage} alt="Proof" className="nz-thumb" />
-                        </a>
-                      ) : (
-                        <span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>None</span>
-                      )}
-                    </td>
-                    <td>
-                      <span
-                        className={`nz-badge ${
-                          item.status === 'Approved'
-                            ? 'badge-approved'
-                            : item.status === 'Verified'
-                            ? 'badge-verified'
-                            : item.status === 'Rejected'
-                            ? 'badge-rejected'
-                            : 'badge-pending'
-                        }`}
-                      >
-                        {item.status}
-                      </span>
-                    </td>
-                    <td>
-                      {item.status === 'Pending Verification' ? (
-                        <div style={{ display: 'flex' }}>
-                          <button
-                            className="nz-action-btn btn-verify"
-                            onClick={() => handleVerificationAction(item.id, 'VERIFY')}
-                          >
-                            Verify
-                          </button>
-                          <button
-                            className="nz-action-btn btn-reject"
-                            onClick={() => handleVerificationAction(item.id, 'REJECT')}
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      ) : (
-                        <span style={{ fontSize: '0.82rem', color: '#64748b' }}>
-                          {item.supportingVerifiedBy}
+                requests.map((item) => {
+                  const imgUrl = resolveFileUrl(item.productImage);
+                  const bankImgUrl = resolveFileUrl(item.bankProofImage);
+                  const isRowBusy = busyId === item._id;
+                  return (
+                    <tr key={item._id}>
+                      <td><strong>{item.reqId}</strong></td>
+                      <td>{item.requestedBy}</td>
+                      <td>{item.date}</td>
+                      <td>{item.partyName}</td>
+                      <td>{item.natureOfPayment}</td>
+                      <td><strong>₹{Number(item.amount).toFixed(2)}</strong></td>
+                      <td>
+                        <div>{item.bankDetails?.accountHolderName}</div>
+                        <small style={{ color: "#64748b" }}>
+                          A/C: {item.bankDetails?.accountNumber} | IFSC: {item.bankDetails?.ifscCode}
+                        </small>
+                      </td>
+                      <td>
+                        {imgUrl ? (
+                          <a href={imgUrl} target="_blank" rel="noreferrer">
+                            <img src={imgUrl} alt="Proof" className="nz-thumb" />
+                          </a>
+                        ) : (
+                          <span style={{ color: "#94a3b8", fontSize: "0.8rem" }}>None</span>
+                        )}
+                      </td>
+                      <td>
+                        {bankImgUrl ? (
+                          <a href={bankImgUrl} target="_blank" rel="noreferrer">
+                            <img
+                              src={bankImgUrl}
+                              alt="Cancelled Cheque / Passbook"
+                              className="nz-thumb"
+                            />
+                          </a>
+                        ) : (
+                          <span style={{ color: "#94a3b8", fontSize: "0.8rem" }}>No Proof</span>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          className={`nz-badge ${
+                            item.status === "Approved"
+                              ? "badge-approved"
+                              : item.status === "Verified"
+                              ? "badge-verified"
+                              : item.status === "Rejected"
+                              ? "badge-rejected"
+                              : "badge-pending"
+                          }`}
+                        >
+                          {item.status}
                         </span>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                      <td>
+                        {item.status === "Pending Verification" ? (
+                          <div style={{ display: "flex" }}>
+                            <button
+                              type="button"
+                              className="nz-action-btn btn-verify"
+                              disabled={isRowBusy}
+                              onClick={() => handleVerificationAction(item, "VERIFY")}
+                            >
+                              {isRowBusy ? "Verifying..." : "Verify"}
+                            </button>
+                            <button
+                              type="button"
+                              className="nz-action-btn btn-reject"
+                              disabled={isRowBusy}
+                              onClick={() => handleVerificationAction(item, "REJECT")}
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : (
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                            <span style={{ fontSize: "0.82rem", color: "#64748b" }}>
+                              {item.supportingVerifiedBy}
+                            </span>
+                            <button
+                              type="button"
+                              className="nz-action-btn btn-reject"
+                              disabled={isRowBusy}
+                              onClick={() => handleDelete(item._id)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
