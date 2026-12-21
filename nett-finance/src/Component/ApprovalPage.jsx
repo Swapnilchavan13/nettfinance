@@ -22,13 +22,18 @@ export default function ApprovalPage() {
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState(null);
 
+  const [rejectComments, setRejectComments] = useState({});
+  const [activeRejectId, setActiveRejectId] = useState(null);
+
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
 
   const loadVerifiedRequests = useCallback(async ({ silent = false } = {}) => {
     try {
       if (!silent) setLoading(true);
-      const data = await fetchFinanceRequests({ status: "Verified,Approved" });
+      const data = await fetchFinanceRequests({
+        status: "HO Verified,Approved,Rejected",
+      });
       setVerifiedRequests(data);
       return data;
     } catch (err) {
@@ -64,24 +69,53 @@ export default function ApprovalPage() {
     setVerifiedRequests([]);
   };
 
+  const handleRejectCommentChange = (id, value) => {
+    setRejectComments((prev) => ({ ...prev, [id]: value }));
+  };
+
   const handleApprovalAction = async (item, action) => {
     if (busyId) return;
+
+    const comment = (rejectComments[item._id] || "").trim();
+    if (action === "REJECT" && !comment) {
+      setActiveRejectId(item._id);
+      alert("Please enter a comment explaining why the request is rejected.");
+      return;
+    }
+
     setBusyId(item._id);
     try {
-      await approveFinanceRequest(item._id, action, APPROVER_USER.name);
+      await approveFinanceRequest(
+        item._id,
+        action,
+        APPROVER_USER.name,
+        comment
+      );
 
-      if (action === "APPROVE") {
-        setVerifiedRequests((prev) =>
-          prev.map((entry) =>
-            entry._id === item._id
-              ? {
-                  ...entry,
-                  status: "Approved",
-                  approvedBy: APPROVER_USER.name,
-                }
-              : entry
-          )
-        );
+      setVerifiedRequests((prev) =>
+        prev.map((entry) =>
+          entry._id === item._id
+            ? {
+                ...entry,
+                status: action === "APPROVE" ? "Approved" : "Rejected",
+                approvedBy:
+                  action === "APPROVE"
+                    ? `Approved by ${APPROVER_USER.name}`
+                    : `Rejected by ${APPROVER_USER.name}`,
+                rejectionComment:
+                  action === "REJECT" ? comment : entry.rejectionComment,
+              }
+            : entry
+        )
+      );
+
+      if (action === "REJECT") {
+        setActiveRejectId(null);
+        setRejectComments((prev) => {
+          const next = { ...prev };
+          delete next[item._id];
+          return next;
+        });
       }
 
       await loadVerifiedRequests({ silent: true });
@@ -241,7 +275,7 @@ export default function ApprovalPage() {
 
       <div className="nz-card">
         <h3 className="nz-card-title">
-          Verified Entries Ready for Payment Approval
+          HO Verified Entries Ready for Payment Approval
         </h3>
         <div className="nz-table-responsive">
           <table className="nz-table">
@@ -274,7 +308,7 @@ export default function ApprovalPage() {
                     colSpan="12"
                     style={{ textAlign: "center", color: "#64748b" }}
                   >
-                    No verified requests pending final approval.
+                    No HO-verified requests pending final approval.
                   </td>
                 </tr>
               ) : (
@@ -282,6 +316,10 @@ export default function ApprovalPage() {
                   const imgUrl = resolveFileUrl(item.productImage);
                   const bankImgUrl = resolveFileUrl(item.bankProofImage);
                   const isRowBusy = busyId === item._id;
+                  const showRejectBox =
+                    activeRejectId === item._id ||
+                    Boolean(rejectComments[item._id]);
+
                   return (
                     <tr key={item._id}>
                       <td>
@@ -301,7 +339,14 @@ export default function ApprovalPage() {
                           {item.bankDetails?.ifscCode}
                         </small>
                       </td>
-                      <td>{item.supportingVerifiedBy}</td>
+                      <td>
+                        <div>{item.supportingVerifiedBy}</div>
+                        {item.hoVerifiedBy && (
+                          <small style={{ color: "#0f766e" }}>
+                            {item.hoVerifiedBy}
+                          </small>
+                        )}
+                      </td>
                       <td>
                         {imgUrl ? (
                           <a href={imgUrl} target="_blank" rel="noreferrer">
@@ -341,35 +386,84 @@ export default function ApprovalPage() {
                           className={`nz-badge ${
                             item.status === "Approved"
                               ? "badge-approved"
-                              : "badge-verified"
+                              : item.status === "Rejected"
+                              ? "badge-rejected"
+                              : item.status === "HO Verified"
+                              ? "badge-verified"
+                              : "badge-pending"
                           }`}
                         >
                           {item.status}
                         </span>
+                        {item.status === "Rejected" && item.rejectionComment && (
+                          <div
+                            style={{
+                              marginTop: "4px",
+                              fontSize: "0.78rem",
+                              color: "#b91c1c",
+                              maxWidth: "180px",
+                              lineHeight: 1.35,
+                            }}
+                          >
+                            <strong>Reason:</strong> {item.rejectionComment}
+                          </div>
+                        )}
                       </td>
                       <td>
-                        {item.status === "Verified" ? (
-                          <div style={{ display: "flex" }}>
-                            <button
-                              type="button"
-                              className="nz-action-btn btn-approve"
-                              disabled={isRowBusy}
-                              onClick={() =>
-                                handleApprovalAction(item, "APPROVE")
-                              }
-                            >
-                              {isRowBusy ? "Approving..." : "Approve Payment"}
-                            </button>
-                            <button
-                              type="button"
-                              className="nz-action-btn btn-reject"
-                              disabled={isRowBusy}
-                              onClick={() =>
-                                handleApprovalAction(item, "REJECT")
-                              }
-                            >
-                              Reject
-                            </button>
+                        {item.status === "HO Verified" ? (
+                          <div
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: "6px",
+                            }}
+                          >
+                            <div style={{ display: "flex", gap: "6px" }}>
+                              <button
+                                type="button"
+                                className="nz-action-btn btn-approve"
+                                disabled={isRowBusy}
+                                onClick={() =>
+                                  handleApprovalAction(item, "APPROVE")
+                                }
+                              >
+                                {isRowBusy ? "Approving..." : "Approve Payment"}
+                              </button>
+                              <button
+                                type="button"
+                                className="nz-action-btn btn-reject"
+                                disabled={isRowBusy}
+                                onClick={() => {
+                                  if (!showRejectBox) {
+                                    setActiveRejectId(item._id);
+                                  } else {
+                                    handleApprovalAction(item, "REJECT");
+                                  }
+                                }}
+                              >
+                                {showRejectBox ? "Confirm Reject" : "Reject"}
+                              </button>
+                            </div>
+                            {showRejectBox && (
+                              <input
+                                type="text"
+                                className="nz-input"
+                                placeholder="Enter reason for rejection..."
+                                value={rejectComments[item._id] || ""}
+                                disabled={isRowBusy}
+                                onChange={(e) =>
+                                  handleRejectCommentChange(
+                                    item._id,
+                                    e.target.value
+                                  )
+                                }
+                                style={{
+                                  fontSize: "0.82rem",
+                                  padding: "6px 8px",
+                                  minWidth: "200px",
+                                }}
+                              />
+                            )}
                           </div>
                         ) : (
                           <div
@@ -382,11 +476,14 @@ export default function ApprovalPage() {
                             <span
                               style={{
                                 fontSize: "0.82rem",
-                                color: "#047857",
+                                color:
+                                  item.status === "Rejected"
+                                    ? "#b91c1c"
+                                    : "#047857",
                                 fontWeight: 600,
                               }}
                             >
-                              {item.approvedBy}
+                              {item.approvedBy || "Awaiting HO Verification"}
                             </span>
                             <button
                               type="button"

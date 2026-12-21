@@ -9,19 +9,24 @@ export const APPS_SCRIPT_MAIL_URL =
 
 // Replace with actual email addresses before production deploy
 export const VERIFIER_EMAILS = {
-  Hemant: "ahemant924@gmail.com",
-  Priyanka: "pg@shiknis.com",
+  Hemant: "chavanswapnil822@gmail.com",
+  Priyanka: "chavanswapnil822@gmail.com",
 };
 
-export const APPROVER_EMAIL = "gautam@nettzero.world";
-export const VINOD_EMAIL = "vinodtiwari@pkldpf.org";
-export const RAJEEV_EMAIL = "rajeevjha@punj.in";
+export const APPROVER_EMAIL = "chavanswapnil822@gmail.com";
+export const VINOD_EMAIL = "chavanswapnil822@gmail.com";
+export const RAJEEV_EMAIL = "chavanswapnil822@gmail.com";
+
+// Both Rajeev Ji and Vinod receive HO verification alerts
+export const HO_VERIFIER_EMAILS = [RAJEEV_EMAIL, VINOD_EMAIL].filter(Boolean);
 
 // Optional extra recipients if needed
 export const EXTRA_RECIPIENTS = [];
 
-// Replace with your deployed Approver portal URL
-export const APPROVER_PORTAL_URL = "https://microoffsets.nettzero.world/approve";
+// Live Finance Portal URL (used across all email notifications)
+export const FINANCE_PORTAL_URL = "https://nettzerofinancesystem.netlify.app/";
+export const HO_PORTAL_URL = FINANCE_PORTAL_URL;
+export const APPROVER_PORTAL_URL = FINANCE_PORTAL_URL;
 
 const IMAGE_FIELD_CANDIDATES = [
   { key: "Bank Proof Image", prop: "bankProofUrl" },
@@ -51,18 +56,28 @@ function escapeHtml(value) {
     .replace(/"/g, "'");
 }
 
-function buildApprovalLink(formSummary) {
-  const baseUrl = formSummary.approvalUrl || APPROVER_PORTAL_URL;
-  if (!baseUrl) return "Open Finance Portal to review and approve";
+function buildPortalLink(defaultUrl = FINANCE_PORTAL_URL, summary = {}) {
+  const baseUrl = summary.portalUrl || defaultUrl || FINANCE_PORTAL_URL;
 
   try {
     const url = new URL(baseUrl);
-    if (formSummary.reqId) url.searchParams.set("reqId", formSummary.reqId);
-    if (formSummary.recordId) url.searchParams.set("id", formSummary.recordId);
+    if (summary.reqId) url.searchParams.set("reqId", summary.reqId);
+    if (summary.recordId) url.searchParams.set("id", summary.recordId);
     return url.toString();
   } catch {
-    return baseUrl;
+    return FINANCE_PORTAL_URL;
   }
+}
+
+function buildHoPortalLink(summary = {}) {
+  return buildPortalLink(summary.hoUrl || HO_PORTAL_URL, summary);
+}
+
+function buildApprovalLink(formSummary = {}) {
+  return buildPortalLink(
+    formSummary.approvalUrl || APPROVER_PORTAL_URL,
+    formSummary
+  );
 }
 
 function collectPresentImageFields(summary = {}) {
@@ -91,8 +106,22 @@ function formatTableValue(key, rawValue) {
 }
 
 function buildNotificationHtml(subject, payload) {
-  const rowsHtml = Object.entries(payload || {})
-    .filter(([key]) => !key.startsWith("_") && key !== "excelBase64" && key !== "fileName")
+  const greeting = payload._greeting || "Hello";
+
+  const entries = Object.entries(payload || {}).filter(
+    ([key]) =>
+      !key.startsWith("_") && key !== "excelBase64" && key !== "fileName"
+  );
+
+  // Ensure a Portal Login link is always shown inside the table
+  const hasPortalLinkRow = entries.some(([key]) =>
+    /portal|login|approve|verify/i.test(key)
+  );
+  if (!hasPortalLinkRow) {
+    entries.push(["Portal Login", FINANCE_PORTAL_URL]);
+  }
+
+  const rowsHtml = entries
     .map(
       ([key, val]) =>
         `<tr>
@@ -109,7 +138,12 @@ function buildNotificationHtml(subject, payload) {
 
   return `
     <div style="font-family: Arial, sans-serif; color: #1e293b; line-height: 1.5;">
-      <h3 style="color: #0f766e; margin-bottom: 10px;">${escapeHtml(subject)}</h3>
+      <p style="margin: 0 0 8px 0; font-size: 15px;">${escapeHtml(greeting)}</p>
+      <h3 style="color: #0f766e; margin: 0 0 10px 0;">${escapeHtml(subject)}</h3>
+      <p style="margin: 0 0 12px 0;">
+        <strong>Portal Login:</strong>
+        <a href="${FINANCE_PORTAL_URL}" target="_blank" rel="noopener noreferrer">${FINANCE_PORTAL_URL}</a>
+      </p>
       <table style="border-collapse: collapse; width: 100%; max-width: 720px;">
         <tbody>${rowsHtml}</tbody>
       </table>
@@ -138,6 +172,7 @@ function buildApprovedPaymentsExcelBase64(records, reportDate) {
     "Request Date",
     "Requested By",
     "Verified By",
+    "HO Verified By",
     "Approved By",
     "Party Name",
     "Nature of Payment",
@@ -148,6 +183,7 @@ function buildApprovedPaymentsExcelBase64(records, reportDate) {
     "Status",
     "Product / Bill Image",
     "Bank Proof Image",
+    "Portal Link",
   ];
 
   const totalAmount = records.reduce(
@@ -171,6 +207,7 @@ function buildApprovedPaymentsExcelBase64(records, reportDate) {
         item.date || "",
         item.requestedBy || "",
         item.supportingVerifiedBy || "",
+        item.hoVerifiedBy || "-",
         item.approvedBy || "Gautam",
         item.partyName || "",
         item.natureOfPayment || "",
@@ -181,11 +218,12 @@ function buildApprovedPaymentsExcelBase64(records, reportDate) {
         item.status || "Approved",
         item.productImage || "",
         item.bankProofImage || "",
+        FINANCE_PORTAL_URL,
       ];
 
       return `<tr>${cells
         .map((val, idx) => {
-          const styleExtra = idx === 9 ? "mso-number-format:'\\@';" : "";
+          const styleExtra = idx === 10 ? "mso-number-format:'\\@';" : "";
           return `<td style="border:1px solid #cbd5e1;padding:6px;${styleExtra}">${escapeHtml(
             val
           )}</td>`;
@@ -204,7 +242,7 @@ function buildApprovedPaymentsExcelBase64(records, reportDate) {
           <thead>
             <tr>
               <th colspan="${headers.length}" style="font-size:14px;font-weight:bold;text-align:left;padding:8px;">
-                NettZero Approved Payments (${escapeHtml(reportDate)})
+                NettZero Approved Payments (${escapeHtml(reportDate)}) — Portal: ${FINANCE_PORTAL_URL}
               </th>
             </tr>
             <tr>${headerCells}</tr>
@@ -212,13 +250,13 @@ function buildApprovedPaymentsExcelBase64(records, reportDate) {
           <tbody>
             ${bodyRows}
             <tr>
-              <td colspan="7" style="font-weight:bold;border:1px solid #cbd5e1;padding:8px;text-align:right;">
+              <td colspan="8" style="font-weight:bold;border:1px solid #cbd5e1;padding:8px;text-align:right;">
                 Total Approved Amount (INR)
               </td>
               <td style="font-weight:bold;border:1px solid #cbd5e1;padding:8px;">
                 ${totalAmount.toFixed(2)}
               </td>
-              <td colspan="6" style="border:1px solid #cbd5e1;padding:8px;"></td>
+              <td colspan="7" style="border:1px solid #cbd5e1;padding:8px;"></td>
             </tr>
           </tbody>
         </table>
@@ -291,19 +329,21 @@ async function postNotificationPayload(recipients, payload) {
 }
 
 /**
- * 1. Requester -> Verifier (Hemant or Priyanka)
+ * 1. Requester -> Supporting Verifier (Hemant or Priyanka)
  */
 export async function sendFormEmailToRecipients(recipients, formSummary) {
   const formattedAmount = `₹${Number(formSummary.amount || 0).toFixed(2)}`;
   const assignedVerifier =
     formSummary.assignedVerifier || getAssignedVerifier(formSummary.requestedBy);
-  const approvalLink = buildApprovalLink(formSummary);
+  const portalLink = buildApprovalLink(formSummary);
+  const greeting = `Hello ${assignedVerifier}`;
 
-  const subject = `[NettZero Finance Request - ${formSummary.actionType}] ${formSummary.partyName} (${formattedAmount}) | Verifier: ${assignedVerifier}`;
+  const subject = `[NettZero Finance Request - ${formSummary.actionType}] ${formSummary.partyName} (${formattedAmount})`;
 
   return postNotificationPayload(recipients, {
     _from: "NettZero Finance Request",
     _subject: subject,
+    _greeting: greeting,
     _template: "table",
     _captcha: "false",
     "Request ID": formSummary.reqId || "Pending / Assigned on Save",
@@ -319,12 +359,55 @@ export async function sendFormEmailToRecipients(recipients, formSummary) {
     "IFSC Code": formSummary.ifscCode,
     "Product / Bill Image": formSummary.productImageUrl || "None",
     "Bank Proof Image": formSummary.bankProofUrl || "None",
-    "Review & Approve Link": approvalLink,
+    "Portal Link": portalLink,
   });
 }
 
 /**
- * 2. Verifier -> Approver (Gautam sir)
+ * 2a. Supporting Verifier (Hemant / Priyanka) -> HO Verification
+ */
+export async function sendVerifiedEmailToHo(
+  verificationSummary,
+  extraEmails = []
+) {
+  const recipients = [
+    ...new Set(
+      [...HO_VERIFIER_EMAILS, ...(extraEmails || [])]
+        .map((e) => String(e || "").trim())
+        .filter(Boolean)
+    ),
+  ];
+
+  const formattedAmount = `₹${Number(verificationSummary.amount || 0).toFixed(2)}`;
+  const verifiedBy = verificationSummary.verifiedBy || "Verifier";
+  const presentImages = collectPresentImageFields(verificationSummary);
+  const hoPortalLink = buildHoPortalLink(verificationSummary);
+
+  const subject = `[NettZero Finance - Ready for HO Verification] ${verificationSummary.partyName} (${formattedAmount})`;
+
+  return postNotificationPayload(recipients, {
+    _from: "NettZero Finance Request",
+    _subject: subject,
+    _greeting: "Hello HO department",
+    _template: "table",
+    _captcha: "false",
+    "Request ID": verificationSummary.reqId || "N/A",
+    "Verified By": verifiedBy,
+    "Requested By": verificationSummary.requestedBy || "N/A",
+    "Request Date": verificationSummary.date || "N/A",
+    "Party Name": verificationSummary.partyName || "N/A",
+    "Nature of Payment": verificationSummary.natureOfPayment || "N/A",
+    Amount: formattedAmount,
+    "Account Holder Name": verificationSummary.accountHolderName || "N/A",
+    "Account Number": verificationSummary.accountNumber || "N/A",
+    "IFSC Code": verificationSummary.ifscCode || "N/A",
+    ...presentImages,
+    "HO Verification Link": hoPortalLink,
+  });
+}
+
+/**
+ * 2b. HO Verification -> Final Approver (Gautam sir)
  */
 export async function sendVerifiedEmailToApprover(
   verificationSummary,
@@ -339,19 +422,20 @@ export async function sendVerifiedEmailToApprover(
   ];
 
   const formattedAmount = `₹${Number(verificationSummary.amount || 0).toFixed(2)}`;
-  const verifiedBy = verificationSummary.verifiedBy || "Verifier";
+  const verifiedBy = verificationSummary.verifiedBy || "HO Desk";
   const presentImages = collectPresentImageFields(verificationSummary);
+  const approvalLink = buildApprovalLink(verificationSummary);
 
-  const subject = `[NettZero Finance Request - Verified for Approval] ${verificationSummary.partyName} (${formattedAmount}) - Verified by ${verifiedBy}`;
+  const subject = `[NettZero Finance Request - HO Verified for Approval] ${verificationSummary.partyName} (${formattedAmount})`;
 
   return postNotificationPayload(recipients, {
     _from: "NettZero Finance Request",
     _subject: subject,
+    _greeting: "Hello Gautam sir",
     _template: "table",
     _captcha: "false",
-    Message: `${verifiedBy} verified the payment request and it is sent to you for approval.`,
     "Request ID": verificationSummary.reqId || "N/A",
-    "Verified By": verifiedBy,
+    "Verification Trail": verifiedBy,
     "Requested By": verificationSummary.requestedBy || "N/A",
     "Request Date": verificationSummary.date || "N/A",
     "Party Name": verificationSummary.partyName || "N/A",
@@ -361,6 +445,7 @@ export async function sendVerifiedEmailToApprover(
     "Account Number": verificationSummary.accountNumber || "N/A",
     "IFSC Code": verificationSummary.ifscCode || "N/A",
     ...presentImages,
+    "Review & Approve Link": approvalLink,
   });
 }
 
@@ -397,6 +482,7 @@ export async function sendApprovedEmailNotification(
           date: approvalSummary.date,
           requestedBy: approvalSummary.requestedBy,
           supportingVerifiedBy: approvalSummary.verifiedBy,
+          hoVerifiedBy: approvalSummary.hoVerifiedBy || "-",
           approvedBy: approvalSummary.approvedBy || "Gautam",
           partyName: approvalSummary.partyName,
           natureOfPayment: approvalSummary.natureOfPayment,
@@ -431,19 +517,16 @@ export async function sendApprovedEmailNotification(
     recordsForExcel,
     todayIst
   );
+  const portalLink = buildPortalLink(FINANCE_PORTAL_URL, approvalSummary);
 
-  const subject = `[NettZero Approved Payments - ${todayIst}] ${recordsForExcel.length} Approved (${formattedTotal}) - Approved by ${approvedBy}`;
+  const subject = `[NettZero Approved Payments - ${todayIst}] ${recordsForExcel.length} Approved (${formattedTotal})`;
 
   return postNotificationPayload(recipients, {
     _from: "NettZero Finance Approval",
     _subject: subject,
+    _greeting: "Hello Vinod",
     _template: "table",
     _captcha: "false",
-    Message: `${approvedBy} approved payment request ${
-      approvalSummary.reqId || ""
-    }. Attached is the Excel sheet of all ${
-      recordsForExcel.length
-    } payment(s) approved today (${todayIst}) for processing.`,
     "Approval Date (IST)": todayIst,
     "Approved By": approvedBy,
     "Today's Approved Count": String(recordsForExcel.length),
@@ -452,6 +535,7 @@ export async function sendApprovedEmailNotification(
     "Latest Approved Amount": `₹${Number(approvalSummary.amount || 0).toFixed(
       2
     )}`,
+    "Portal Link": portalLink,
     "Excel File": fileName,
     excelBase64,
     fileName,

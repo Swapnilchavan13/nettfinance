@@ -25,7 +25,16 @@ export const VERIFIER_USERS = [
   { name: "Hemant" },
 ];
 
-// 3. Approver Credentials (Gautam)
+// 3. Single shared HO Verifier login (Rajeev Ji & Vinod)
+// 3. HO Verifier Users (Vinod & Rajeev — separate passwords, same HO portal)
+export const HO_VERIFIER_USERS = [
+  { name: "Vinod" },
+  { name: "Rajeev" },
+];
+
+export const HO_VERIFIER_USER = HO_VERIFIER_USERS[0];
+
+// 4. Approver Credentials (Gautam)
 export const APPROVER_USER = {
   name: "Gautam",
 };
@@ -37,6 +46,17 @@ export function getAssignedVerifier(requesterName) {
   return PRIYANKA_ASSIGNED_REQUESTERS.includes(requesterName)
     ? "Priyanka"
     : "Hemant";
+}
+
+function resolveRoleSecret(roleMap, inputName) {
+  if (!roleMap || !inputName) return null;
+  if (roleMap[inputName]) return roleMap[inputName];
+
+  const normalized = String(inputName).trim().toLowerCase();
+  const matchedKey = Object.keys(roleMap).find(
+    (key) => key.toLowerCase() === normalized
+  );
+  return matchedKey ? roleMap[matchedKey] : null;
 }
 
 // Exact verification helper
@@ -58,14 +78,18 @@ export async function verifyCredentials(inputName, inputPassword, roleType) {
       Priyanka: "priyanka123",
       Hemant: "hemant123",
     },
+   HO_VERIFIER: {
+      Vinod: "vinod@ho123",
+      Rajeev: "rajeev@ho123",
+    },
     APPROVER: {
       Gautam: "gautam@boss",
     },
   };
 
-  const roleMap = runtimeSecrets[roleType];
-  if (!roleMap || !roleMap[inputName]) return false;
+  const expectedSecret = resolveRoleSecret(runtimeSecrets[roleType], inputName);
+  if (!expectedSecret) return false;
 
-  const expectedHash = await hashPassword(roleMap[inputName]);
+  const expectedHash = await hashPassword(expectedSecret);
   return inputHash === expectedHash;
 }

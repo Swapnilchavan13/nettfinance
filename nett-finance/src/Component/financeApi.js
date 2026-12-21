@@ -1,4 +1,4 @@
-const BASE_URL ="https://microoffsets.nettzero.world/api";
+const BASE_URL = "https://microoffsets.nettzero.world/api";
 
 export function resolveFileUrl(filePath) {
   if (!filePath) return null;
@@ -17,7 +17,7 @@ export async function fetchFinanceRequests(params = {}) {
 export async function createFinanceRequest(formData) {
   const res = await fetch(`${BASE_URL}/finance-requests`, {
     method: "POST",
-    body: formData, // Multipart FormData including optional file
+    body: formData,
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -38,23 +38,71 @@ export async function updateFinanceRequest(id, formData) {
   return res.json();
 }
 
-export async function verifyFinanceRequest(id, action, verifierName = "Priyanka") {
+export async function verifyFinanceRequest(
+  id,
+  action,
+  verifierName = "Priyanka",
+  rejectionComment = ""
+) {
   const res = await fetch(`${BASE_URL}/finance-requests/${id}/verify`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, verifierName }),
+    body: JSON.stringify({
+      action,
+      verifierName,
+      verifiedBy: verifierName,
+      rejectionComment,
+    }),
   });
-  if (!res.ok) throw new Error("Failed to update verification status");
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || "Failed to update verification status");
+  }
   return res.json();
 }
 
-export async function approveFinanceRequest(id, action, approverName = "Gautam") {
+export async function hoVerifyFinanceRequest(
+  id,
+  action,
+  verifierName = "HO Desk (Rajeev Ji / Vinod)",
+  rejectionComment = ""
+) {
+  const res = await fetch(`${BASE_URL}/finance-requests/${id}/ho-verify`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action,
+      verifierName,
+      verifiedBy: verifierName,
+      rejectionComment,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || "Failed to update HO verification status");
+  }
+  return res.json();
+}
+
+export async function approveFinanceRequest(
+  id,
+  action,
+  approverName = "Gautam",
+  rejectionComment = ""
+) {
   const res = await fetch(`${BASE_URL}/finance-requests/${id}/approve`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, approverName }),
+    body: JSON.stringify({
+      action,
+      approverName,
+      rejectionComment,
+    }),
   });
-  if (!res.ok) throw new Error("Failed to update approval status");
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || "Failed to update approval status");
+  }
   return res.json();
 }
 

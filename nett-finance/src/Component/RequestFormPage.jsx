@@ -18,11 +18,11 @@ import {
 
 const LOGO_URL = "https://www.nettzero.world/assets/nettzero-logo-BKGpa6vk.webp";
 const REQ_USER_KEY = "nz_req_user";
-const UPLOADS_BASE_URL = "https://microoffsets.nettzero.world";
+const UPLOADS_BASE_URL = "https://microoffsets.nettzero.world/api";
 
 // Optional extra email IDs to always notify alongside the assigned verifier (Hemant or Priyanka)
 const EXTRA_RECIPIENTS = [
-  "chavanswapnil822@gmail.com",
+  "ahemant924@gmail.com",
 ];
 
 // Compress large images in-browser so uploads finish much faster
@@ -608,6 +608,19 @@ export default function RequestFormPage() {
                         >
                           {item.status}
                         </span>
+                        {item.status === "Rejected" && item.rejectionComment && (
+                          <div
+                            style={{
+                              marginTop: "4px",
+                              fontSize: "0.78rem",
+                              color: "#b91c1c",
+                              maxWidth: "200px",
+                              lineHeight: 1.35,
+                            }}
+                          >
+                            <strong>Reason:</strong> {item.rejectionComment}
+                          </div>
+                        )}
                       </td>
                       <td>
                         <button
