@@ -9,13 +9,13 @@ export const APPS_SCRIPT_MAIL_URL =
 
 // Replace with actual email addresses before production deploy
 export const VERIFIER_EMAILS = {
-  Hemant: "chavanswapnil822@gmail.com",
-  Priyanka: "chavanswapnil822@gmail.com",
+  Hemant: "ahemant924@gmail.com",
+  Priyanka: "pg@shiknis.com",
 };
 
-export const APPROVER_EMAIL = "chavanswapnil822@gmail.com";
-export const VINOD_EMAIL = "chavanswapnil822@gmail.com";
-export const RAJEEV_EMAIL = "chavanswapnil822@gmail.com";
+export const APPROVER_EMAIL = "gautam@nettzero.world";
+export const VINOD_EMAIL = "vinodtiwari@pkldpf.org";
+export const RAJEEV_EMAIL = "rajeevjha@punj.in";
 
 // Both Rajeev Ji and Vinod receive HO verification alerts
 export const HO_VERIFIER_EMAILS = [RAJEEV_EMAIL, VINOD_EMAIL].filter(Boolean);
