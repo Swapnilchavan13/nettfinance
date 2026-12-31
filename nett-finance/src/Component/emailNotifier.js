@@ -13,11 +13,12 @@ export const VERIFIER_EMAILS = {
   Priyanka: "pg@shiknis.com",
 };
 
+export const SANDIP_EMAIL = "Finance@nettzero.world";
 export const APPROVER_EMAIL = "gautam@nettzero.world";
 export const VINOD_EMAIL = "vinodtiwari@pkldpf.org";
 export const RAJEEV_EMAIL = "rajeevjha@punj.in";
 
-// Both Rajeev Ji and Vinod receive HO verification alerts
+// Both Rajeev Ji and Vinod receive HO approval alerts after Sandip verifies
 export const HO_VERIFIER_EMAILS = [RAJEEV_EMAIL, VINOD_EMAIL].filter(Boolean);
 
 // Optional extra recipients if needed
@@ -25,6 +26,7 @@ export const EXTRA_RECIPIENTS = [];
 
 // Live Finance Portal URL (used across all email notifications)
 export const FINANCE_PORTAL_URL = "https://nettzerofinancesystem.netlify.app/";
+export const SANDIP_PORTAL_URL = FINANCE_PORTAL_URL;
 export const HO_PORTAL_URL = FINANCE_PORTAL_URL;
 export const APPROVER_PORTAL_URL = FINANCE_PORTAL_URL;
 
@@ -67,6 +69,10 @@ function buildPortalLink(defaultUrl = FINANCE_PORTAL_URL, summary = {}) {
   } catch {
     return FINANCE_PORTAL_URL;
   }
+}
+
+function buildSandipPortalLink(summary = {}) {
+  return buildPortalLink(summary.sandipUrl || SANDIP_PORTAL_URL, summary);
 }
 
 function buildHoPortalLink(summary = {}) {
@@ -113,7 +119,6 @@ function buildNotificationHtml(subject, payload) {
       !key.startsWith("_") && key !== "excelBase64" && key !== "fileName"
   );
 
-  // Ensure a Portal Login link is always shown inside the table
   const hasPortalLinkRow = entries.some(([key]) =>
     /portal|login|approve|verify/i.test(key)
   );
@@ -172,8 +177,9 @@ function buildApprovedPaymentsExcelBase64(records, reportDate) {
     "Request Date",
     "Requested By",
     "Verified By",
-    "HO Verified By",
-    "Approved By",
+    "HO Verifier (Sandip)",
+    "HO Approved By",
+    "Final Approved By",
     "Party Name",
     "Nature of Payment",
     "Amount (INR)",
@@ -207,6 +213,7 @@ function buildApprovedPaymentsExcelBase64(records, reportDate) {
         item.date || "",
         item.requestedBy || "",
         item.supportingVerifiedBy || "",
+        item.sandipVerifiedBy || "-",
         item.hoVerifiedBy || "-",
         item.approvedBy || "Gautam",
         item.partyName || "",
@@ -223,7 +230,7 @@ function buildApprovedPaymentsExcelBase64(records, reportDate) {
 
       return `<tr>${cells
         .map((val, idx) => {
-          const styleExtra = idx === 10 ? "mso-number-format:'\\@';" : "";
+          const styleExtra = idx === 11 ? "mso-number-format:'\\@';" : "";
           return `<td style="border:1px solid #cbd5e1;padding:6px;${styleExtra}">${escapeHtml(
             val
           )}</td>`;
@@ -250,7 +257,7 @@ function buildApprovedPaymentsExcelBase64(records, reportDate) {
           <tbody>
             ${bodyRows}
             <tr>
-              <td colspan="8" style="font-weight:bold;border:1px solid #cbd5e1;padding:8px;text-align:right;">
+              <td colspan="9" style="font-weight:bold;border:1px solid #cbd5e1;padding:8px;text-align:right;">
                 Total Approved Amount (INR)
               </td>
               <td style="font-weight:bold;border:1px solid #cbd5e1;padding:8px;">
@@ -329,7 +336,7 @@ async function postNotificationPayload(recipients, payload) {
 }
 
 /**
- * 1. Requester -> Supporting Verifier (Hemant or Priyanka)
+ * Layer 1 -> Layer 2: Requester -> Supporting Verifier (Hemant or Priyanka)
  */
 export async function sendFormEmailToRecipients(recipients, formSummary) {
   const formattedAmount = `₹${Number(formSummary.amount || 0).toFixed(2)}`;
@@ -364,7 +371,50 @@ export async function sendFormEmailToRecipients(recipients, formSummary) {
 }
 
 /**
- * 2a. Supporting Verifier (Hemant / Priyanka) -> HO Verification
+ * Layer 2 -> Layer 3: Supporting Verifier (Hemant / Priyanka) -> Sandip (HO Verifier)
+ */
+export async function sendVerifiedEmailToSandip(
+  verificationSummary,
+  extraEmails = []
+) {
+  const recipients = [
+    ...new Set(
+      [SANDIP_EMAIL, ...(extraEmails || [])]
+        .map((e) => String(e || "").trim())
+        .filter(Boolean)
+    ),
+  ];
+
+  const formattedAmount = `₹${Number(verificationSummary.amount || 0).toFixed(2)}`;
+  const verifiedBy = verificationSummary.verifiedBy || "Verifier";
+  const presentImages = collectPresentImageFields(verificationSummary);
+  const sandipPortalLink = buildSandipPortalLink(verificationSummary);
+
+  const subject = `[NettZero Finance - Ready for Sandip HO Verification] ${verificationSummary.partyName} (${formattedAmount})`;
+
+  return postNotificationPayload(recipients, {
+    _from: "NettZero Finance Request",
+    _subject: subject,
+    _greeting: "Hello Sandip",
+    _template: "table",
+    _captcha: "false",
+    "Request ID": verificationSummary.reqId || "N/A",
+    "Verified By": verifiedBy,
+    "Requested By": verificationSummary.requestedBy || "N/A",
+    "Request Date": verificationSummary.date || "N/A",
+    "Party Name": verificationSummary.partyName || "N/A",
+    "Nature of Payment": verificationSummary.natureOfPayment || "N/A",
+    Amount: formattedAmount,
+    "Account Holder Name": verificationSummary.accountHolderName || "N/A",
+    "Account Number": verificationSummary.accountNumber || "N/A",
+    "IFSC Code": verificationSummary.ifscCode || "N/A",
+    ...presentImages,
+    "Sandip Verification Link": sandipPortalLink,
+  });
+}
+
+/**
+ * Layer 3 -> Layer 4: Sandip (HO Verifier) -> HO Approvers (Rajeev Ji & Vinod)
  */
 export async function sendVerifiedEmailToHo(
   verificationSummary,
@@ -379,20 +429,20 @@ export async function sendVerifiedEmailToHo(
   ];
 
   const formattedAmount = `₹${Number(verificationSummary.amount || 0).toFixed(2)}`;
-  const verifiedBy = verificationSummary.verifiedBy || "Verifier";
+  const verifiedBy = verificationSummary.verifiedBy || "Sandip (HO Verifier)";
   const presentImages = collectPresentImageFields(verificationSummary);
   const hoPortalLink = buildHoPortalLink(verificationSummary);
 
-  const subject = `[NettZero Finance - Ready for HO Verification] ${verificationSummary.partyName} (${formattedAmount})`;
+  const subject = `[NettZero Finance - Ready for HO Approval] ${verificationSummary.partyName} (${formattedAmount})`;
 
   return postNotificationPayload(recipients, {
     _from: "NettZero Finance Request",
     _subject: subject,
-    _greeting: "Hello HO department",
+    _greeting: "Hello Rajeev Ji & Vinod",
     _template: "table",
     _captcha: "false",
     "Request ID": verificationSummary.reqId || "N/A",
-    "Verified By": verifiedBy,
+    "Verification Trail": verifiedBy,
     "Requested By": verificationSummary.requestedBy || "N/A",
     "Request Date": verificationSummary.date || "N/A",
     "Party Name": verificationSummary.partyName || "N/A",
@@ -402,12 +452,12 @@ export async function sendVerifiedEmailToHo(
     "Account Number": verificationSummary.accountNumber || "N/A",
     "IFSC Code": verificationSummary.ifscCode || "N/A",
     ...presentImages,
-    "HO Verification Link": hoPortalLink,
+    "HO Approval Link": hoPortalLink,
   });
 }
 
 /**
- * 2b. HO Verification -> Final Approver (Gautam sir)
+ * Layer 4 -> Layer 5: HO Approvers (Rajeev / Vinod) -> Final Approver (Gautam sir)
  */
 export async function sendVerifiedEmailToApprover(
   verificationSummary,
@@ -426,7 +476,7 @@ export async function sendVerifiedEmailToApprover(
   const presentImages = collectPresentImageFields(verificationSummary);
   const approvalLink = buildApprovalLink(verificationSummary);
 
-  const subject = `[NettZero Finance Request - HO Verified for Approval] ${verificationSummary.partyName} (${formattedAmount})`;
+  const subject = `[NettZero Finance Request - HO Approved for Final Approval] ${verificationSummary.partyName} (${formattedAmount})`;
 
   return postNotificationPayload(recipients, {
     _from: "NettZero Finance Request",
@@ -450,7 +500,7 @@ export async function sendVerifiedEmailToApprover(
 }
 
 /**
- * 3. After Final Approval -> Send Excel of ALL payments approved TODAY to Vinod
+ * After Layer 5 Final Approval -> Send Excel of ALL payments approved TODAY
  */
 export async function sendApprovedEmailNotification(
   approvalSummary,
@@ -482,6 +532,7 @@ export async function sendApprovedEmailNotification(
           date: approvalSummary.date,
           requestedBy: approvalSummary.requestedBy,
           supportingVerifiedBy: approvalSummary.verifiedBy,
+          sandipVerifiedBy: approvalSummary.sandipVerifiedBy || "-",
           hoVerifiedBy: approvalSummary.hoVerifiedBy || "-",
           approvedBy: approvalSummary.approvedBy || "Gautam",
           partyName: approvalSummary.partyName,
@@ -500,7 +551,7 @@ export async function sendApprovedEmailNotification(
 
   const recipients = [
     ...new Set(
-      [VINOD_EMAIL, APPROVER_EMAIL, RAJEEV_EMAIL, ...(extraEmails || [])]
+      [VINOD_EMAIL, APPROVER_EMAIL, RAJEEV_EMAIL, SANDIP_EMAIL, ...(extraEmails || [])]
         .map((e) => String(e || "").trim())
         .filter(Boolean)
     ),

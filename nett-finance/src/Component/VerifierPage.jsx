@@ -10,7 +10,7 @@ import {
   deleteFinanceRequest,
   resolveFileUrl,
 } from "./financeApi";
-import { sendVerifiedEmailToHo } from "./emailNotifier";
+import { sendVerifiedEmailToSandip } from "./emailNotifier";
 
 const LOGO_URL = "https://www.nettzero.world/assets/nettzero-logo-BKGpa6vk.webp";
 const VERIFIER_USER_KEY = "nz_verifier_user";
@@ -114,7 +114,7 @@ export default function VerifierPage() {
       );
 
       if (action === "VERIFY") {
-        sendVerifiedEmailToHo({
+        sendVerifiedEmailToSandip({
           reqId: item.reqId,
           recordId: item._id,
           verifiedBy: currentVerifier,
@@ -131,9 +131,9 @@ export default function VerifierPage() {
         }).catch((mailErr) => {
           const detailedError =
             mailErr?.text || mailErr?.message || JSON.stringify(mailErr);
-          console.error("HO email error details:", mailErr);
+          console.error("Sandip email error details:", mailErr);
           alert(
-            `Request verified, but email to HO Verification (Vinod / Rajeev) failed: ${detailedError}`
+            `Request verified, but email to Sandip (Finance@nettzero.world) failed: ${detailedError}`
           );
         });
       }
@@ -278,16 +278,12 @@ export default function VerifierPage() {
 
                   return (
                     <tr key={item._id}>
-                      <td>
-                        <strong>{item.reqId}</strong>
-                      </td>
+                      <td><strong>{item.reqId}</strong></td>
                       <td>{item.requestedBy}</td>
                       <td>{item.date}</td>
                       <td>{item.partyName}</td>
                       <td>{item.natureOfPayment}</td>
-                      <td>
-                        <strong>₹{Number(item.amount).toFixed(2)}</strong>
-                      </td>
+                      <td><strong>₹{Number(item.amount).toFixed(2)}</strong></td>
                       <td>
                         <div>{item.bankDetails?.accountHolderName}</div>
                         <small style={{ color: "#64748b" }}>
@@ -298,35 +294,19 @@ export default function VerifierPage() {
                       <td>
                         {imgUrl ? (
                           <a href={imgUrl} target="_blank" rel="noreferrer">
-                            <img
-                              src={imgUrl}
-                              alt="Proof"
-                              className="nz-thumb"
-                            />
+                            <img src={imgUrl} alt="Proof" className="nz-thumb" />
                           </a>
                         ) : (
-                          <span
-                            style={{ color: "#94a3b8", fontSize: "0.8rem" }}
-                          >
-                            None
-                          </span>
+                          <span style={{ color: "#94a3b8", fontSize: "0.8rem" }}>None</span>
                         )}
                       </td>
                       <td>
                         {bankImgUrl ? (
                           <a href={bankImgUrl} target="_blank" rel="noreferrer">
-                            <img
-                              src={bankImgUrl}
-                              alt="Cancelled Cheque / Passbook"
-                              className="nz-thumb"
-                            />
+                            <img src={bankImgUrl} alt="Cancelled Cheque / Passbook" className="nz-thumb" />
                           </a>
                         ) : (
-                          <span
-                            style={{ color: "#94a3b8", fontSize: "0.8rem" }}
-                          >
-                            No Proof
-                          </span>
+                          <span style={{ color: "#94a3b8", fontSize: "0.8rem" }}>No Proof</span>
                         )}
                       </td>
                       <td>
@@ -335,6 +315,7 @@ export default function VerifierPage() {
                             item.status === "Approved"
                               ? "badge-approved"
                               : item.status === "HO Verified" ||
+                                item.status === "Sandip Verified" ||
                                 item.status === "Verified"
                               ? "badge-verified"
                               : item.status === "Rejected"
@@ -360,21 +341,13 @@ export default function VerifierPage() {
                       </td>
                       <td>
                         {item.status === "Pending Verification" ? (
-                          <div
-                            style={{
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: "6px",
-                            }}
-                          >
+                          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
                             <div style={{ display: "flex", gap: "6px" }}>
                               <button
                                 type="button"
                                 className="nz-action-btn btn-verify"
                                 disabled={isRowBusy}
-                                onClick={() =>
-                                  handleVerificationAction(item, "VERIFY")
-                                }
+                                onClick={() => handleVerificationAction(item, "VERIFY")}
                               >
                                 {isRowBusy ? "Verifying..." : "Verify"}
                               </button>
@@ -401,41 +374,17 @@ export default function VerifierPage() {
                                 value={rejectComments[item._id] || ""}
                                 disabled={isRowBusy}
                                 onChange={(e) =>
-                                  handleRejectCommentChange(
-                                    item._id,
-                                    e.target.value
-                                  )
+                                  handleRejectCommentChange(item._id, e.target.value)
                                 }
-                                style={{
-                                  fontSize: "0.82rem",
-                                  padding: "6px 8px",
-                                  minWidth: "200px",
-                                }}
+                                style={{ fontSize: "0.82rem", padding: "6px 8px", minWidth: "200px" }}
                               />
                             )}
                           </div>
                         ) : (
-                          <div
-                            style={{
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: "4px",
-                            }}
-                          >
-                            <div
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "8px",
-                              }}
-                            >
-                              <span
-                                style={{
-                                  fontSize: "0.82rem",
-                                  color: "#64748b",
-                                }}
-                              >
-                                {item.hoVerifiedBy || item.supportingVerifiedBy}
+                          <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                              <span style={{ fontSize: "0.82rem", color: "#64748b" }}>
+                                {item.hoVerifiedBy || item.sandipVerifiedBy || item.supportingVerifiedBy}
                               </span>
                               <button
                                 type="button"
@@ -446,19 +395,6 @@ export default function VerifierPage() {
                                 Delete
                               </button>
                             </div>
-                            {item.status === "Rejected" &&
-                              item.rejectionComment && (
-                                <span
-                                  style={{
-                                    fontSize: "0.78rem",
-                                    color: "#b91c1c",
-                                    maxWidth: "220px",
-                                    lineHeight: 1.35,
-                                  }}
-                                >
-                                  Reason: {item.rejectionComment}
-                                </span>
-                              )}
                           </div>
                         )}
                       </td>

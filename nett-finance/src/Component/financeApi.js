@@ -61,6 +61,32 @@ export async function verifyFinanceRequest(
   return res.json();
 }
 
+export async function sandipVerifyFinanceRequest(
+  id,
+  action,
+  verifierName = "Sandip",
+  rejectionComment = ""
+) {
+  const res = await fetch(`${BASE_URL}/finance-requests/${id}/sandip-verify`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action,
+      verifierName,
+      verifiedBy: verifierName,
+      stage: "HO_VERIFIER_SANDIP",
+      rejectionComment,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(
+      err.message || "Failed to update Sandip HO verification status"
+    );
+  }
+  return res.json();
+}
+
 export async function hoVerifyFinanceRequest(
   id,
   action,

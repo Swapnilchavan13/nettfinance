@@ -7,7 +7,7 @@ export async function hashPassword(password) {
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// 1. Requester Users Array
+// 1. Requester Users Array (Creators)
 export const REQUESTER_USERS = [
   { name: "Rajeev Singh" },
   { name: "Rajesh Chaturvedi" },
@@ -25,8 +25,13 @@ export const VERIFIER_USERS = [
   { name: "Hemant" },
 ];
 
-// 3. Single shared HO Verifier login (Rajeev Ji & Vinod)
-// 3. HO Verifier Users (Vinod & Rajeev — separate passwords, same HO portal)
+// 3. HO Verifier User (Sandip)
+export const SANDIP_VERIFIER_USER = {
+  name: "Sandip",
+  email: "Finance@nettzero.world",
+};
+
+// 4. HO Approver Users (Vinod & Rajeev — separate passwords, same HO portal)
 export const HO_VERIFIER_USERS = [
   { name: "Vinod" },
   { name: "Rajeev" },
@@ -34,7 +39,7 @@ export const HO_VERIFIER_USERS = [
 
 export const HO_VERIFIER_USER = HO_VERIFIER_USERS[0];
 
-// 4. Approver Credentials (Gautam)
+// 5. Final Approver Credentials (Gautam)
 export const APPROVER_USER = {
   name: "Gautam",
 };
@@ -78,7 +83,10 @@ export async function verifyCredentials(inputName, inputPassword, roleType) {
       Priyanka: "priyanka123",
       Hemant: "hemant123",
     },
-   HO_VERIFIER: {
+    SANDIP_VERIFIER: {
+      Sandip: "sandip@ho123",
+    },
+    HO_VERIFIER: {
       Vinod: "vinod@ho123",
       Rajeev: "rajeev@ho123",
     },

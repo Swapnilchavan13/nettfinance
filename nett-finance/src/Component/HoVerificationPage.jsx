@@ -1,8 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import {
-  HO_VERIFIER_USERS,
-  verifyCredentials,
-} from "./authConfig";
+import { HO_VERIFIER_USERS, verifyCredentials } from "./authConfig";
 import {
   fetchFinanceRequests,
   hoVerifyFinanceRequest,
@@ -40,10 +37,24 @@ export default function HoVerificationPage() {
   const loadRequests = useCallback(async ({ silent = false } = {}) => {
     try {
       if (!silent) setLoading(true);
+      const allowedStatuses = new Set([
+        "Sandip Verified",
+        "HO Verified",
+        "Approved",
+        "Rejected",
+      ]);
       const data = await fetchFinanceRequests({
-        status: "Verified,HO Verified,Approved,Rejected",
+        status: "Sandip Verified,HO Verified,Approved,Rejected",
       });
-      setRequests(data);
+      const filtered = Array.isArray(data)
+        ? data.filter(
+            (item) =>
+              allowedStatuses.has(item.status) &&
+              (item.status !== "HO Verified" ||
+                (item.sandipVerifiedBy && item.sandipVerifiedBy !== "-"))
+          )
+        : [];
+      setRequests(filtered);
     } catch (err) {
       console.error(err);
     } finally {
@@ -66,7 +77,7 @@ export default function HoVerificationPage() {
       localStorage.setItem(HO_USER_KEY, loginName);
       setPassword("");
     } else {
-      setAuthError("Unauthorized credentials for HO Verification Portal.");
+      setAuthError("Unauthorized credentials for HO Approval Portal.");
     }
   };
 
@@ -88,12 +99,7 @@ export default function HoVerificationPage() {
 
     setBusyId(item._id);
     try {
-      await hoVerifyFinanceRequest(
-        item._id,
-        action,
-        currentHoUser,
-        comment
-      );
+      await hoVerifyFinanceRequest(item._id, action, currentHoUser, comment);
 
       setRequests((prev) =>
         prev.map((row) =>
@@ -103,7 +109,7 @@ export default function HoVerificationPage() {
                 status: action === "VERIFY" ? "HO Verified" : "Rejected",
                 hoVerifiedBy:
                   action === "VERIFY"
-                    ? `HO Verified by ${currentHoUser}`
+                    ? `HO Approved by ${currentHoUser}`
                     : `Rejected by ${currentHoUser}`,
                 rejectionComment: action === "REJECT" ? comment : "",
               }
@@ -115,7 +121,7 @@ export default function HoVerificationPage() {
         sendVerifiedEmailToApprover({
           reqId: item.reqId,
           recordId: item._id,
-          verifiedBy: `${item.supportingVerifiedBy} & HO (${currentHoUser})`,
+          verifiedBy: `${item.supportingVerifiedBy} -> Sandip -> HO (${currentHoUser})`,
           requestedBy: item.requestedBy,
           date: item.date,
           partyName: item.partyName,
@@ -131,7 +137,7 @@ export default function HoVerificationPage() {
             mailErr?.text || mailErr?.message || JSON.stringify(mailErr);
           console.error("Approver email error details:", mailErr);
           alert(
-            `HO verified, but email to Gautam sir failed: ${detailedError}`
+            `HO approved, but email to Gautam sir failed: ${detailedError}`
           );
         });
       } else {
@@ -156,11 +162,11 @@ export default function HoVerificationPage() {
       <div className="nz-auth-wrapper">
         <div className="nz-auth-card">
           <img src={LOGO_URL} alt="NettZero Logo" />
-          <h2>HO Verification Portal</h2>
-          <p>Select HO Officer (Vinod or Rajeev) and enter password</p>
+          <h2>HO Approval Portal</h2>
+          <p>Select HO Approver (Vinod or Rajeev) and enter password</p>
           <form onSubmit={handleLogin} autoComplete="off">
             <div className="nz-form-group">
-              <label>Select HO Verifier</label>
+              <label>Select HO Approver</label>
               <select
                 className="nz-select"
                 value={loginName}
@@ -190,7 +196,7 @@ export default function HoVerificationPage() {
               className="nz-btn-primary"
               style={{ marginTop: "1rem" }}
             >
-              Login to HO Verification
+              Login to HO Approval
             </button>
           </form>
         </div>
@@ -202,7 +208,7 @@ export default function HoVerificationPage() {
     <div>
       <div className="nz-page-header">
         <div className="nz-user-badge">
-          <span>HO Verification Dashboard — Logged in as:</span>
+          <span>HO Approval Dashboard — Logged in as:</span>
           <span style={{ color: "#0f766e", fontSize: "1.05rem" }}>
             {currentHoUser}
           </span>
@@ -214,7 +220,7 @@ export default function HoVerificationPage() {
 
       <div className="nz-card">
         <h3 className="nz-card-title">
-          HO Verification Queue (Verify / Reject Only — No Editing)
+          Layer 4: HO Approval Queue (Sandip Verified Entries)
         </h3>
         <div className="nz-table-responsive">
           <table className="nz-table">
@@ -227,7 +233,7 @@ export default function HoVerificationPage() {
                 <th>Nature</th>
                 <th>Amount (₹)</th>
                 <th>Bank Details</th>
-                <th>Verifier</th>
+                <th>Verification Trail</th>
                 <th>Image</th>
                 <th>Bank Proof</th>
                 <th>Status</th>
@@ -244,7 +250,7 @@ export default function HoVerificationPage() {
               ) : requests.length === 0 ? (
                 <tr>
                   <td colSpan="12" style={{ textAlign: "center", color: "#64748b" }}>
-                    No requests available in the HO queue.
+                    No Sandip-verified requests available in the HO approval queue.
                   </td>
                 </tr>
               ) : (
@@ -271,7 +277,14 @@ export default function HoVerificationPage() {
                           {item.bankDetails?.ifscCode}
                         </small>
                       </td>
-                      <td>{item.supportingVerifiedBy}</td>
+                      <td>
+                        <div>{item.supportingVerifiedBy}</div>
+                        {item.sandipVerifiedBy && (
+                          <small style={{ color: "#0f766e" }}>
+                            {item.sandipVerifiedBy}
+                          </small>
+                        )}
+                      </td>
                       <td>
                         {imgUrl ? (
                           <a href={imgUrl} target="_blank" rel="noreferrer">
@@ -295,7 +308,8 @@ export default function HoVerificationPage() {
                           className={`nz-badge ${
                             item.status === "Approved"
                               ? "badge-approved"
-                              : item.status === "HO Verified"
+                              : item.status === "HO Verified" ||
+                                item.status === "Sandip Verified"
                               ? "badge-verified"
                               : item.status === "Rejected"
                               ? "badge-rejected"
@@ -319,7 +333,7 @@ export default function HoVerificationPage() {
                         )}
                       </td>
                       <td>
-                        {item.status === "Verified" ? (
+                        {item.status === "Sandip Verified" ? (
                           <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
                             <div style={{ display: "flex", gap: "6px" }}>
                               <button
@@ -328,7 +342,7 @@ export default function HoVerificationPage() {
                                 disabled={isRowBusy}
                                 onClick={() => handleHoAction(item, "VERIFY")}
                               >
-                                {isRowBusy ? "Saving..." : "Verify"}
+                                {isRowBusy ? "Saving..." : "Approve HO"}
                               </button>
                               <button
                                 type="button"
